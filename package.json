@@ -1,0 +1,19 @@
+{
+  "name": "doimus-hue",
+  "version": "0.1.0",
+  "description": "Doimus plugin for Philips Hue bridge and Hue-compatible devices",
+  "license": "Apache-2.0",
+  "main": "index.js",
+  "doimus": {
+    "type": "native",
+    "host": "shared",
+    "test_action": "testConfig"
+  },
+  "dependencies": {},
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/doimushome/doimus-hue.git"
+  },
+  "bugs": "https://github.com/doimushome/doimus-hue/issues",
+  "homepage": "https://github.com/doimushome/doimus-hue#readme"
+}
