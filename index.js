@@ -2,7 +2,7 @@ let savedApi = null;
 let log = null;
 let pollTimer = null;
 let pollInFlight = false;
-const registeredDevices = new Map();
+const registeredDevices = new Set();
 const toEntries = (x) => (Array.isArray(x) ? x : Object.entries(x));
 
 function briToDoimus(v) { return Math.round((v / 254) * 100); }
@@ -39,8 +39,7 @@ function hueSensorToState(sensor) {
   if (s.buttonevent !== undefined) state.button_event = s.buttonevent;
   if (config.battery !== undefined) state.battery = config.battery;
 
-  const reachable = config.reachable !== false;
-  state.online = reachable;
+  state.online = config.reachable !== false;
 
   return state;
 }
@@ -156,50 +155,33 @@ async function createApiKey(ip) {
 }
 
 async function fetchAll(client) {
-  const [lights, sensors] = await Promise.all([
-    client("GET", "/clip/v2/resource/light").catch(() => null),
-    client("GET", "/clip/v2/resource/sensor").catch(() => null),
-  ]);
-
-  const result = { lights: null, sensors: null };
-
-  for (const [key, res, legacyPath] of [
-    ["lights", lights, "/api/username/lights"],
-    ["sensors", sensors, "/api/username/sensors"],
-  ]) {
-    if (res && res.data && res.data.data) {
-      result[key] = res.data.data;
-    } else {
-      try {
-        result[key] = (await client("GET", legacyPath)).data;
-      } catch {}
+  const fetchResource = async (v2Path, legacyPath) => {
+    const res = await client("GET", v2Path).catch(() => null);
+    if (res && res.data && res.data.data) return res.data.data;
+    try {
+      return (await client("GET", legacyPath)).data;
+    } catch {
+      return null;
     }
-  }
-
-  return result;
+  };
+  const [lights, sensors] = await Promise.all([
+    fetchResource("/clip/v2/resource/light", "/api/username/lights"),
+    fetchResource("/clip/v2/resource/sensor", "/api/username/sensors"),
+  ]);
+  return { lights, sensors };
 }
 
 async function pollDevice(client, api) {
   try {
     const res = await fetchAll(client);
-    if (res.lights) {
-      const lights = toEntries(res.lights);
-      for (const [id, light] of lights) {
-        const lid = typeof id === "string" ? id : light.id;
-        const deviceId = `hue-light-${lid}`;
-        if (registeredDevices.has(deviceId)) {
-          api.updateDeviceState(deviceId, hueLightToState(light));
-        }
-      }
-    }
-    if (res.sensors) {
-      const sensors = toEntries(res.sensors);
-      for (const [id, sensor] of sensors) {
-        const sid = typeof id === "string" ? id : sensor.id;
-        const deviceId = `hue-sensor-${sid}`;
-        if (registeredDevices.has(deviceId)) {
-          api.updateDeviceState(deviceId, hueSensorToState(sensor));
-        }
+    for (const [prefix, records, toState] of [
+      ["hue-light-", res.lights, hueLightToState],
+      ["hue-sensor-", res.sensors, hueSensorToState],
+    ]) {
+      if (!records) continue;
+      for (const [id, device] of toEntries(records)) {
+        const deviceId = `${prefix}${typeof id === "string" ? id : device.id}`;
+        if (registeredDevices.has(deviceId)) api.updateDeviceState(deviceId, toState(device));
       }
     }
   } catch (err) {
@@ -272,7 +254,7 @@ module.exports = {
           capabilities: lightCaps(light),
           state: hueLightToState(light),
         });
-        registeredDevices.set(deviceId, { kind: "light", id: lid });
+        registeredDevices.add(deviceId);
         lightCount++;
       }
     }
@@ -296,7 +278,7 @@ module.exports = {
           capabilities: sensorCaps(sensor),
           state: hueSensorToState(sensor),
         });
-        registeredDevices.set(deviceId, { kind: "sensor", id: sid });
+        registeredDevices.add(deviceId);
         sensorCount++;
       }
     }
@@ -318,8 +300,8 @@ module.exports = {
     pollTimer.unref();
 
     api.onCommand(async (deviceId, key, value) => {
-      const reg = registeredDevices.get(deviceId);
-      if (!reg || reg.kind !== "light") return;
+      if (!registeredDevices.has(deviceId) || !deviceId.startsWith("hue-light-")) return;
+      const lid = deviceId.slice("hue-light-".length);
 
       try {
         const body = {};
@@ -329,7 +311,7 @@ module.exports = {
         else if (key === "hue") body.hue = Math.round((Number(value) / 360) * 65535);
         else if (key === "saturation") body.sat = Math.round((Number(value) / 100) * 254);
 
-        await client("PUT", `/api/${apiKey}/lights/${reg.id}/state`, body);
+        await client("PUT", `/api/${apiKey}/lights/${lid}/state`, body);
         api.updateDeviceState(deviceId, { [key]: value });
       } catch (err) {
         log("error", `Command error for ${deviceId}: ${err.message}`);
