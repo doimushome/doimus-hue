@@ -1,6 +1,6 @@
 {
   "name": "doimus-hue",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Doimus plugin for Philips Hue bridge and Hue-compatible devices",
   "license": "Apache-2.0",
   "main": "index.js",
